@@ -178,15 +178,9 @@ int HandleExtension(char *path,char *ext);
 
 extern void kbd_update_table(int lang);
 
-#if !defined(TARGET_GNW) || SD_CARD == 1
 extern char DISKA_NAME[512];
 extern char DISKB_NAME[512];
 extern char cart_name[512];
-#else
-extern char DISKA_NAME[16];
-extern char DISKB_NAME[16];
-extern char cart_name[16];
-#endif
 
 #include "cap32.h"
 #include "crtc.h"
@@ -2170,26 +2164,6 @@ int attach_disk(char *arv, int drive)
    }
    return result;
 }
-
-#if defined(TARGET_GNW) && SD_CARD != 1
-int attach_disk_buffer(char *buffer, int drive)
-{
-   int result = 1;
-
-   if(!drive) {
-      if((result = dsk_load_buffer(buffer, &driveA, 'A')) == 0)
-      {
-//         sprintf(DISKA_NAME,"%s",arv);
-      }
-   } else {
-      if((result = dsk_load_buffer(buffer, &driveB, 'B')) == 0)
-      {
-//         sprintf(DISKB_NAME,"%s",arv);
-      }
-   }
-   return result;
-}
-#endif
 
 int detach_disk(int drive)
 {

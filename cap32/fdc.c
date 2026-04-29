@@ -54,6 +54,7 @@
 #include "cap32_z80.h"
 #ifndef GNW_DISABLE_COMPRESSION
 #include "lzma.h"
+#include <stdlib.h>
 #endif
 
 #ifndef TARGET_GNW
@@ -837,10 +838,12 @@ void fdc_intstat(void)
 }
 
 #ifdef TARGET_GNW
-#if SD_CARD == 1
 void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
 {
    uint32_t dwTrackSize, track, side, sector, dwSectorSize, dwSectors;
+#ifndef GNW_DISABLE_COMPRESSION
+   uint32_t compressedTrackSize;
+#endif
    uint8_t *pbPtr, *pbPtr2, *pbDataPtr, *pbTrackSizeTable;
    FILE *pfileObject;
    pbGPBuffer = GPBuffer;
@@ -849,6 +852,7 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
 
    if ((drive->loaded_track == load_track) && (drive->loaded_side == load_side)) {
       // track/side already loaded
+      printf("track/side already loaded\n");
       return;
    }
 
@@ -862,6 +866,9 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
             fclose(pfileObject);
             return;
          }
+#ifndef GNW_DISABLE_COMPRESSION
+         drive->is_compressed = *(pbGPBuffer + 0x34);
+#endif
          dwTrackSize = (*(pbPtr + 0x32) + (*(pbPtr + 0x33) << 8)) - 0x100;
          pbPtr += 0x100;
 
@@ -881,7 +888,38 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
                drive->track.sectors = dwSectors; // store sector count
                drive->track.size = dwTrackSize; // store track size
 
+#ifndef GNW_DISABLE_COMPRESSION
+               compressedTrackSize = 0;
+               if (drive->is_compressed) {
+                  compressedTrackSize = (*(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8));
+               }
+#endif
+
                if ((track == load_track) && (side == load_side)) {
+#ifndef GNW_DISABLE_COMPRESSION
+                  if (drive->is_compressed) {
+                     uint8_t *comp_src = pbGPBuffer + 0x200;
+                     uint8_t *comp_alloc = NULL;
+                     if (compressedTrackSize > sizeof(GPBuffer) - 0x200) {
+                        comp_alloc = (uint8_t *)malloc(compressedTrackSize);
+                        comp_src = comp_alloc;
+                     }
+                     if (!comp_src || !fread(comp_src, compressedTrackSize, 1, pfileObject)) {
+                        if (comp_alloc)
+                           free(comp_alloc);
+                        fclose(pfileObject);
+                        return;
+                     }
+                     lzma_inflate(
+                        (uint8_t *)drive->track_buffer,
+                        dwTrackSize,
+                        comp_src,
+                        compressedTrackSize);
+                     if (comp_alloc)
+                        free(comp_alloc);
+                     drive->track.data = drive->track_buffer;
+                  }
+#endif
                   pbDataPtr = drive->track.data; // pointer to start of memory buffer
                   pbPtr2 = pbPtr;
                   for (sector = 0; sector < dwSectors; sector++) { // loop for all sectors
@@ -892,16 +930,32 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
                      pbDataPtr += dwSectorSize;
                      pbPtr2 += 8;
                   }
-               }
 
-               if ((track == load_track) && (side == load_side)) {
                   drive->loaded_track = track;
                   drive->loaded_side = side;
-                  fread(drive->track.data, dwTrackSize, 1, pfileObject);
+#ifndef GNW_DISABLE_COMPRESSION
+                  if (!drive->is_compressed)
+#endif
+                  {
+                     fread(drive->track.data, dwTrackSize, 1, pfileObject);
+                  }
                   fclose(pfileObject);
                   return;
                } else {
-                  fseek(pfileObject, dwTrackSize, SEEK_CUR);
+#ifndef GNW_DISABLE_COMPRESSION
+                  if (drive->is_compressed) {
+                     if (fseek(pfileObject, compressedTrackSize, SEEK_CUR) != 0) {
+                        fclose(pfileObject);
+                        return;
+                     }
+                  } else
+#endif
+                  {
+                     if (fseek(pfileObject, dwTrackSize, SEEK_CUR) != 0) {
+                        fclose(pfileObject);
+                        return;
+                     }
+                  }
                }
             }
          }
@@ -911,6 +965,10 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
             fclose(pfileObject);
             return;
          }
+
+#ifndef GNW_DISABLE_COMPRESSION
+         drive->is_compressed = *(pbGPBuffer + 0x32);
+#endif
 
          pbTrackSizeTable = pbPtr + 0x34; // pointer to track size table in DSK header
 
@@ -932,7 +990,38 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
                   drive->track.sectors = dwSectors; // store sector count
                   drive->track.size = dwTrackSize; // store track size
 
+#ifndef GNW_DISABLE_COMPRESSION
+                  compressedTrackSize = 0;
+                  if (drive->is_compressed) {
+                     compressedTrackSize = (*(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8));
+                  }
+#endif
+
                   if ((track == load_track) && (side == load_side)) {
+#ifndef GNW_DISABLE_COMPRESSION
+                     if (drive->is_compressed) {
+                        uint8_t *comp_src = pbGPBuffer + 0x200;
+                        uint8_t *comp_alloc = NULL;
+                        if (compressedTrackSize > sizeof(GPBuffer) - 0x200) {
+                           comp_alloc = (uint8_t *)malloc(compressedTrackSize);
+                           comp_src = comp_alloc;
+                        }
+                        if (!comp_src || !fread(comp_src, compressedTrackSize, 1, pfileObject)) {
+                           if (comp_alloc)
+                              free(comp_alloc);
+                           fclose(pfileObject);
+                           return;
+                        }
+                        lzma_inflate(
+                           (uint8_t *)drive->track_buffer,
+                           dwTrackSize,
+                           comp_src,
+                           compressedTrackSize);
+                        if (comp_alloc)
+                           free(comp_alloc);
+                        drive->track.data = drive->track_buffer;
+                     }
+#endif
                      pbDataPtr = drive->track.data; // pointer to start of memory buffer
                      pbPtr2 = pbPtr;
                      for (sector = 0; sector < dwSectors; sector++) { // loop for all sectors
@@ -945,15 +1034,32 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
                         pbDataPtr += dwSectorSize;
                         pbPtr2 += 8;
                      }
-                  }
-                  if ((track == load_track) && (side == load_side)) {
+
                      drive->loaded_track = track;
                      drive->loaded_side = side;
-                     fread(drive->track.data, dwTrackSize, 1, pfileObject);
+#ifndef GNW_DISABLE_COMPRESSION
+                     if (!drive->is_compressed)
+#endif
+                     {
+                        fread(drive->track.data, dwTrackSize, 1, pfileObject);
+                     }
                      fclose(pfileObject);
                      return;
                   } else {
-                     fseek(pfileObject, dwTrackSize, SEEK_CUR);
+#ifndef GNW_DISABLE_COMPRESSION
+                     if (drive->is_compressed) {
+                        if (fseek(pfileObject, compressedTrackSize, SEEK_CUR) != 0) {
+                           fclose(pfileObject);
+                           return;
+                        }
+                     } else
+#endif
+                     {
+                        if (fseek(pfileObject, dwTrackSize, SEEK_CUR) != 0) {
+                           fclose(pfileObject);
+                           return;
+                        }
+                     }
                   }
                } else {
                   if ((track == load_track) && (side == load_side)) {
@@ -969,154 +1075,6 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
       }
       fclose(pfileObject);
    }
-#else
-   uint32_t dwTrackSize, track, side, sector, dwSectorSize, dwSectors, compressedTrackSize;
-   uint8_t *pbPtr, *pbPtr2, *pbDataPtr, *pbTrackSizeTable;
-
-   compressedTrackSize = 0;
-   if ((drive->loaded_track == load_track) && (drive->loaded_side == load_side)) {
-      // track/side already loaded
-      return;
-   }
-   if (!drive->extended)
-   {
-      pbPtr = drive->raw_data;
-      dwTrackSize = (*(pbPtr + 0x32) + (*(pbPtr + 0x33) << 8)) - 0x100;
-      pbPtr += 0x100;
-      for (track = 0; track < drive->tracks; track++) { // loop for all tracks
-         for (side = 0; side <= drive->sides; side++) { // loop for all sides
-            if (memcmp(pbPtr, "Track-Info", 10) != 0) { // abort if ID does not match
-               return;
-            }
-
-            dwSectorSize = 0x80 << *(pbPtr + 0x14); // determine sector size in bytes
-            dwSectors = *(pbPtr + 0x15); // grab number of sectors
-            if (dwSectors > DSK_SECTORMAX) { // allow maximum sector64 games
-               dwSectors = DSK_SECTORMAX; // TODO: flag or recalculate
-            }
-            drive->track.sectors = dwSectors; // store sector count
-            drive->track.size = dwTrackSize; // store track size
-
-#ifndef GNW_DISABLE_COMPRESSION
-            if (drive->is_compressed) {
-               compressedTrackSize = *(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8);
-               if ((track == load_track) && (side == load_side)) {
-                  lzma_inflate(
-                     (uint8_t *)drive->track_buffer,
-                     dwTrackSize, // Track size
-                     (const uint8_t *)pbPtr + 0x100,
-                     compressedTrackSize);
-
-                  drive->track.data = drive->track_buffer;
-               }
-            } else
-#endif
-            {
-               drive->track.data = pbPtr + 0x100;
-            }
-
-            if ((track == load_track) && (side == load_side)) {
-               pbDataPtr = drive->track.data; // pointer to start of memory buffer
-               pbPtr2 = pbPtr;
-               for (sector = 0; sector < dwSectors; sector++) { // loop for all sectors
-                  memcpy(drive->track.sector[sector].CHRN.data, (pbPtr2 + 0x18), 4); // copy CHRN
-                  memcpy(drive->track.sector[sector].flags, (pbPtr2 + 0x1c), 2); // copy ST1 & ST2
-                  sector_set_sizes(&drive->track.sector[sector], dwSectorSize, dwSectorSize); // weak sectors support
-                  drive->track.sector[sector].data = pbDataPtr; // store pointer to sector data
-                  pbDataPtr += dwSectorSize;
-                  pbPtr2 += 8;
-               }
-            }
-#ifndef GNW_DISABLE_COMPRESSION
-            if (drive->is_compressed) {
-               pbPtr += 0x100 + compressedTrackSize;
-            } else
-#endif
-            {
-               pbPtr += 0x100 + dwTrackSize;
-            }
-            if ((track == load_track) && (side == load_side)) {
-               drive->loaded_track = track;
-               drive->loaded_side = side;
-               return;
-            }
-         }
-      }
-   } else {
-      // Extended format
-      pbPtr = drive->raw_data;
-      pbTrackSizeTable = pbPtr + 0x34; // pointer to track size table in DSK header
-      pbPtr += 0x100;
-      for (track = 0; track < drive->tracks; track++) { // loop for all tracks
-         for (side = 0; side <= drive->sides; side++) { // loop for all sides
-            dwTrackSize = (*pbTrackSizeTable++ << 8); // track size in bytes
-            if (dwTrackSize != 0) { // only process if track contains data
-               dwTrackSize -= 0x100; // compensate for track header
-               if (memcmp(pbPtr, "Track-Info", 10) != 0) { // valid track header?
-                  return;
-               }
-               dwSectors = *(pbPtr + 0x15); // number of sectors for this track
-               if (dwSectors > DSK_SECTORMAX) { // allow maximum sector64 games
-                  dwSectors = DSK_SECTORMAX; // TODO: flag or recalculate
-               }
-               drive->track.sectors = dwSectors; // store sector count
-               drive->track.size = dwTrackSize; // store track size
-#ifndef GNW_DISABLE_COMPRESSION
-               if (drive->is_compressed) {
-                  compressedTrackSize = (*(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8));
-                  if ((track == load_track) && (side == load_side)) {
-                     lzma_inflate(
-                        (uint8_t *)drive->track_buffer,
-                        dwTrackSize, // Track size
-                        (const uint8_t *)pbPtr+0x100,
-                        compressedTrackSize);
-                     drive->track.data = drive->track_buffer;
-                  }
-               } else
-#endif
-               {
-                  drive->track.data = pbPtr + 0x100;
-               }
-
-               if ((track == load_track) && (side == load_side)) {
-                  pbDataPtr = drive->track.data; // pointer to start of memory buffer
-                  pbPtr2 = pbPtr;
-                  for (sector = 0; sector < dwSectors; sector++) { // loop for all sectors
-                     memcpy(drive->track.sector[sector].CHRN.data, (pbPtr2 + 0x18), 4); // copy CHRN
-                     memcpy(drive->track.sector[sector].flags, (pbPtr2 + 0x1c), 2); // copy ST1 & ST2
-                     uint32_t dwRealSize = 0x80 << *(pbPtr2 + 0x1b);
-                     dwSectorSize = *(pbPtr2 + 0x1e) + (*(pbPtr2 + 0x1f) << 8); // sector size in bytes
-                     sector_set_sizes(&drive->track.sector[sector], dwRealSize, dwSectorSize); // weak sectors support
-                     drive->track.sector[sector].data = pbDataPtr; // store pointer to sector data
-                     pbDataPtr += dwSectorSize;
-                     pbPtr2 += 8;
-                  }
-               }
-#ifndef GNW_DISABLE_COMPRESSION
-               if (drive->is_compressed) {
-                  pbPtr += 0x100 + compressedTrackSize;
-               } else
-#endif
-               {
-                  pbPtr += 0x100 + dwTrackSize;
-               }
-               if ((track == load_track) && (side == load_side)) {
-                  drive->loaded_track = track;
-                  drive->loaded_side = side;
-                  return;
-               }
-            } else {
-               if ((track == load_track) && (side == load_side)) {
-                  memset(&drive->track, 0, sizeof(t_track)); // track not formatted
-                  drive->loaded_track = track;
-                  drive->loaded_side = side;
-                  return;
-               }
-            }
-         }
-      }
-   }
-#endif
 }
 #endif
 

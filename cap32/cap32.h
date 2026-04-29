@@ -499,9 +499,7 @@ typedef struct {
 #if !defined(TARGET_GNW)
    t_track track[DSK_TRACKMAX][DSK_SIDEMAX]; // array of track information structures
 #else
-#if SD_CARD == 1
    char dsk_name[256];
-#endif
    t_track track; // track information structure
    int loaded_track; // location of drive head
    int loaded_side; // side being accessed
@@ -558,7 +556,6 @@ extern "C" {
 #endif
 
 int attach_disk(char *arv, int drive);
-int attach_disk_buffer(char *buffer, int drive);
 int detach_disk(int drive);
 
 unsigned char* sector_get_read_data(t_sector * sector);
