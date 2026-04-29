@@ -643,7 +643,6 @@ void dsk_eject (t_drive *drive)
 #endif
 }
 
-#if !defined(TARGET_GNW) || SD_CARD == 1
 int dsk_load (char *pchFileName, t_drive *drive, char chID)
 {
    int iRetCode;
@@ -811,121 +810,11 @@ exit:
 
    if (iRetCode != 0) // on error, 'eject' disk from drive
       dsk_eject(drive);
-#if SD_CARD == 1
    else
       sprintf(drive->dsk_name, "%s", pchFileName);
-#endif
 
    return iRetCode;
 }
-#endif
-
-#if defined(TARGET_GNW) && SD_CARD != 1
-int dsk_load_buffer (char *buffer, t_drive *drive, char chID)
-{
-   int iRetCode;
-   uint32_t dwTrackSize, track, side;
-#ifndef GNW_DISABLE_COMPRESSION
-   uint32_t compressedTrackSize;
-#endif
-   uint8_t *pbPtr, *pbTrackSizeTable;
-
-   iRetCode = 0;
-   dsk_eject(drive);
-   if (buffer != NULL)
-   {
-      drive->raw_data = (unsigned char *)buffer;
-      pbPtr = (uint8_t *)buffer;
-
-      if (memcmp(pbPtr, "MV - CPC", 8) == 0) { // normal DSK image?
-         drive->tracks = *(pbPtr + 0x30); // grab number of tracks
-         if (drive->tracks > DSK_TRACKMAX) { // compare against upper limit
-            drive->tracks = DSK_TRACKMAX; // limit to maximum
-         }
-         drive->sides = *(pbPtr + 0x31); // grab number of sides
-         if (drive->sides > DSK_SIDEMAX) { // abort if more than maximum
-            dsk_eject(drive);
-            return ERR_DSK_SIDES;
-         }
-         dwTrackSize = (*(pbPtr + 0x32) + (*(pbPtr + 0x33) << 8)) - 0x100; // determine track size in bytes, minus track header
-         drive->sides--; // zero base number of sides
-#ifndef GNW_DISABLE_COMPRESSION
-         drive->is_compressed = *(pbPtr + 0x34);
-#endif
-         pbPtr += 0x100;
-         for (track = 0; track < drive->tracks; track++) { // loop for all tracks
-            for (side = 0; side <= drive->sides; side++) { // loop for all sides
-               if (memcmp(pbPtr, "Track-Info", 10) != 0) { // abort if ID does not match
-                  dsk_eject(drive);
-                  return ERR_DSK_INVALID;
-               }
-#ifndef GNW_DISABLE_COMPRESSION
-               if (drive->is_compressed) {
-                  compressedTrackSize = *(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8);
-                  pbPtr += 0x100 + compressedTrackSize;
-               } else
-#endif
-               {
-                  pbPtr += 0x100 + dwTrackSize;
-               }
-            }
-         }
-         drive->extended = false; // normal disk - used on loader
-         drive->altered = 0; // disk is as yet unmodified
-         drive->raw_data = (unsigned char *)buffer;
-         drive->loaded_track = -1;
-         drive->loaded_side = -1;
-      } else if (memcmp(pbPtr, "EXTENDED", 8) == 0) { // extended DSK image?
-         drive->tracks = *(pbPtr + 0x30); // number of tracks
-         if (drive->tracks > DSK_TRACKMAX) {  // limit to maximum possible
-            drive->tracks = DSK_TRACKMAX;
-         }
-         drive->random_DEs = *(pbPtr + 0x31) & 0x80; // simulate random Data Errors?
-         drive->sides = *(pbPtr + 0x31) & 3; // number of sides
-         pbTrackSizeTable = pbPtr + 0x34; // pointer to track size table in DSK header
-         drive->sides--; // zero base number of sides
-#ifndef GNW_DISABLE_COMPRESSION
-         drive->is_compressed = *(pbPtr + 0x32);
-#endif
-         pbPtr += 0x100;
-         for (track = 0; track < drive->tracks; track++) { // loop for all tracks
-            for (side = 0; side <= drive->sides; side++) { // loop for all sides
-               dwTrackSize = (*pbTrackSizeTable++ << 8); // track size in bytes
-               if (dwTrackSize != 0) { // only process if track contains data
-                  dwTrackSize -= 0x100; // compensate for track header
-                  if (memcmp(pbPtr, "Track-Info", 10) != 0) { // valid track header?
-                     dsk_eject(drive);
-                     return ERR_DSK_INVALID;
-                  }
-#ifndef GNW_DISABLE_COMPRESSION
-                  if (drive->is_compressed) {
-                     pbPtr += 0x100 + *(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8);
-                  } else
-#endif
-                  {
-                     pbPtr += 0x100 + dwTrackSize;
-                  }
-               }
-            }
-         }
-         drive->extended = true; // extended disk - used on loader
-         drive->altered = 0; // disk is as yet unmodified
-         drive->raw_data = (unsigned char *)buffer;
-         drive->loaded_track = -1;
-         drive->loaded_side = -1;
-      } else {
-         iRetCode = ERR_DSK_INVALID; // file could not be identified as a valid DSK
-      }
-   }
-   else
-      iRetCode = ERR_FILE_NOT_FOUND;
-
-   if (iRetCode != 0) // on error, 'eject' disk from drive
-      dsk_eject(drive);
-
-   return iRetCode;
-}
-#endif
 
 #ifndef TARGET_GNW
 int dsk_save (char *pchFileName, t_drive *drive, char chID)
