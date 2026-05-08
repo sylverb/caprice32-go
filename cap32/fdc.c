@@ -852,7 +852,6 @@ void cap32_fdc_load_track(t_drive *drive,int load_track,int load_side)
 
    if ((drive->loaded_track == load_track) && (drive->loaded_side == load_side)) {
       // track/side already loaded
-      printf("track/side already loaded\n");
       return;
    }
 
