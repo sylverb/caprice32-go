@@ -718,9 +718,16 @@ int dsk_load (char *pchFileName, t_drive *drive, char chID)
                   goto exit;
                }
 #else
-               if (dwTrackSize > 0 && fseek(pfileObject, dwTrackSize, SEEK_CUR) != 0) { // read entire track data in one go
-                  iRetCode = ERR_DSK_INVALID;
-                  goto exit;
+               /* GNW: skip track payload in file. Uncompressed uses dwTrackSize; .cdk uses per-track LZMA size (0xfe/0xff). */
+               {
+                  uint32_t skip_bytes = dwTrackSize;
+                  if (pbGPBuffer[0x34]) {
+                     skip_bytes = (uint32_t)(*(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8));
+                  }
+                  if (skip_bytes > 0 && fseek(pfileObject, (long)skip_bytes, SEEK_CUR) != 0) {
+                     iRetCode = ERR_DSK_INVALID;
+                     goto exit;
+                  }
                }
 #endif
             }
@@ -787,9 +794,15 @@ int dsk_load (char *pchFileName, t_drive *drive, char chID)
                   } else {
                      memset(&drive->track[track][side], 0, sizeof(t_track)); // track not formatted
 #else
-                     if (dwTrackSize > 0 && fseek(pfileObject, dwTrackSize, SEEK_CUR) != 0) { // skip entire track data in one go
-                        iRetCode = ERR_DSK_INVALID;
-                        goto exit;
+                     {
+                        uint32_t skip_bytes = dwTrackSize;
+                        if (pbGPBuffer[0x32]) {
+                           skip_bytes = (uint32_t)(*(pbPtr + 0xfe) + (*(pbPtr + 0xff) << 8));
+                        }
+                        if (skip_bytes > 0 && fseek(pfileObject, (long)skip_bytes, SEEK_CUR) != 0) {
+                           iRetCode = ERR_DSK_INVALID;
+                           goto exit;
+                        }
                      }
 #endif
                   }
